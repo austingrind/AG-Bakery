@@ -248,6 +248,12 @@ function runTests() {
   script.includes('testMode')
     ? ok('Email','Test Mode redirect present')
     : warn('Email','Test Mode not found — vendor emails cannot be safely tested');
+  script.includes('IS_IOS') && script.includes('maxTouchPoints')
+    ? ok('Email','iPad/iOS detection present (skips localhost Outlook helper)')
+    : fail('Email','MISSING: IS_IOS detection — iPad email will stall on localhost helper');
+  /btn\.onclick\s*=\s*async\s*\(\)\s*=>\s*\{\s*const copied = await copyRichToClipboard/.test(script)
+    ? ok('Email','Clipboard copy runs inside modal button tap (required by Safari)')
+    : fail('Email','Clipboard copy not in button tap handler — Safari/iPad will reject it');
 
   render();
 }

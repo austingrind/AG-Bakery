@@ -272,11 +272,7 @@ header{background:var(--navy);color:#fff;padding:12px 16px;position:sticky;top:0
 <div id="email-modal-overlay">
   <div id="email-modal">
     <h3>✉ Email Order Ready</h3>
-    <ol>
-      <li>Click <strong>Open Outlook</strong> — the To, CC &amp; Subject will be pre-filled</li>
-      <li>Press <strong>Ctrl + V</strong> in the email body to paste the formatted order</li>
-      <li>Click <strong>Send</strong></li>
-    </ol>
+    <ol id="email-modal-steps"></ol>
     <div class="email-modal-btns">
       <button class="btn" onclick="document.getElementById('email-modal-overlay').classList.remove('show')">Cancel</button>
       <button class="btn btn-primary" id="email-modal-btn">✉ Open Outlook</button>
@@ -600,6 +596,9 @@ const SUPABASE_URL = window.SUPABASE_URL || 'YOUR_SUPABASE_URL';
 const SUPABASE_KEY = window.SUPABASE_KEY || 'YOUR_SUPABASE_ANON_KEY';
 const PINS = {'1234':'staff','9876':'manager','5432':'manager'};
 const MANAGER_TABS = new Set(['history','catalog','settings','square']);
+// iPadOS Safari reports itself as "Macintosh" — detect it by touch support
+const IS_IOS = /iPad|iPhone|iPod/.test(navigator.userAgent)
+  || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
 
 let userRole = null, catalogData = [];
 let dailyData = {}, priorData = {}, priorOrderData = {}, historyData = {};
@@ -2024,34 +2023,73 @@ async function emailVendor(vendor) {
 
   const subject = `It's A Grind Coffee House - Bakery Order ${dateFmt}`;
 
-  // Try local email helper first — fully automatic send via Outlook COM
-  try {
-    const resp = await fetch('http://localhost:9999/send', {
-      method: 'POST',
-      headers: {'Content-Type':'application/json'},
-      body: JSON.stringify({to:toEmail, cc, subject, html:htmlBody}),
-      signal: AbortSignal.timeout(3000)
-    });
-    if (resp.ok) { toast('✓ Order sent via Outlook'); return; }
-  } catch(e) { /* helper not running — fall through to clipboard modal */ }
+  // Try local email helper first — fully automatic send via Outlook COM (Windows PC only).
+  // Skipped on iPad/iPhone: the helper can't run there, and waiting on the fetch
+  // would use up Safari's user-gesture window that the clipboard copy needs.
+  if (!IS_IOS) {
+    try {
+      const resp = await fetch('http://localhost:9999/send', {
+        method: 'POST',
+        headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({to:toEmail, cc, subject, html:htmlBody}),
+        signal: AbortSignal.timeout ? AbortSignal.timeout(3000) : undefined
+      });
+      if (resp.ok) { toast('✓ Order sent via Outlook'); return; }
+    } catch(e) { /* helper not running — fall through to clipboard modal */ }
+  }
 
-  // Fallback: copy HTML to clipboard, open Outlook compose for manual paste
-  try {
-    await navigator.clipboard.write([
-      new ClipboardItem({
-        'text/html' : new Blob([htmlBody], {type:'text/html'}),
-        'text/plain': new Blob([`AUSTIN GRIND Order (NORTH ROUTE) - ${dateFmt}\nTotal: ${totalFmt}`], {type:'text/plain'})
-      })
-    ]);
-  } catch(e) { toast('Could not copy to clipboard: '+e.message); return; }
+  // Fallback: show modal; its button copies the HTML order and opens the mail app.
+  // The copy happens inside the button tap so Safari treats it as user-initiated.
+  const plainBody = (buildVendorOrderText(vendor) || {}).text
+    || `AUSTIN GRIND Order (NORTH ROUTE) - ${dateFmt}\nTotal: ${totalFmt}`;
+  const mailto = 'mailto:'+toEmail+'?'+(cc ? 'cc='+encodeURIComponent(cc)+'&' : '')
+    +'subject='+encodeURIComponent(subject);
 
-  document.getElementById('email-modal-btn').onclick = () => {
-    const a = document.createElement('a');
-    a.href = 'mailto:'+toEmail+'?cc='+encodeURIComponent(cc)+'&subject='+encodeURIComponent(subject);
-    document.body.appendChild(a); a.click(); document.body.removeChild(a);
+  document.getElementById('email-modal-steps').innerHTML = IS_IOS
+    ? `<li>Tap <strong>Copy &amp; Open Mail</strong> — To, CC &amp; Subject will be pre-filled</li>
+       <li>In the Mail app, <strong>tap and hold</strong> in the message body, then tap <strong>Paste</strong></li>
+       <li>Tap <strong>Send</strong> (↑), then switch back to Safari</li>`
+    : `<li>Click <strong>Copy &amp; Open Outlook</strong> — the To, CC &amp; Subject will be pre-filled</li>
+       <li>Press <strong>Ctrl + V</strong> in the email body to paste the formatted order</li>
+       <li>Click <strong>Send</strong></li>`;
+  const btn = document.getElementById('email-modal-btn');
+  btn.textContent = IS_IOS ? '✉ Copy & Open Mail' : '✉ Copy & Open Outlook';
+  btn.onclick = async () => {
+    const copied = await copyRichToClipboard(htmlBody, plainBody);
+    if (!copied) { toast('Could not copy order — use 📋 Copy and paste manually'); return; }
     document.getElementById('email-modal-overlay').classList.remove('show');
+    window.location.href = mailto;
   };
   document.getElementById('email-modal-overlay').classList.add('show');
+}
+
+// Copy HTML (with plain-text fallback) to the clipboard. Must be called directly
+// from a tap/click handler — Safari rejects clipboard writes outside a user gesture.
+async function copyRichToClipboard(html, text) {
+  if (window.ClipboardItem && navigator.clipboard?.write) {
+    try {
+      await navigator.clipboard.write([new ClipboardItem({
+        'text/html' : new Blob([html], {type:'text/html'}),
+        'text/plain': new Blob([text], {type:'text/plain'})
+      })]);
+      return true;
+    } catch(e) { /* fall through to selection-based copy */ }
+  }
+  // Older Safari / browsers without ClipboardItem: select a rendered copy and execCommand
+  const div = document.createElement('div');
+  div.contentEditable = 'true';
+  div.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0;';
+  div.innerHTML = html;
+  document.body.appendChild(div);
+  const range = document.createRange();
+  range.selectNodeContents(div);
+  const sel = window.getSelection();
+  sel.removeAllRanges(); sel.addRange(range);
+  let ok = false;
+  try { ok = document.execCommand('copy'); } catch(e) {}
+  sel.removeAllRanges();
+  document.body.removeChild(div);
+  return ok;
 }
 
 

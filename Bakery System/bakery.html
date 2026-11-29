@@ -378,13 +378,15 @@ header{background:var(--navy);color:#fff;padding:12px 16px;position:sticky;top:0
         </div>
         <div class="full-col">
           <label class="modal-lbl">Category *</label>
-          <select id="m-cat" class="modal-inp">
+          <select id="m-cat" class="modal-inp" onchange="onAddNewChange(this,'category')">
             <option value="">— select —</option>
           </select>
         </div>
         <div>
           <label class="modal-lbl">Vendor</label>
-          <input id="m-vendor" class="modal-inp" type="text">
+          <select id="m-vendor" class="modal-inp" onchange="onAddNewChange(this,'vendor')">
+            <option value="">— none —</option>
+          </select>
         </div>
         <div>
           <label class="modal-lbl">SKU</label>
@@ -456,10 +458,15 @@ header{background:var(--navy);color:#fff;padding:12px 16px;position:sticky;top:0
 
   <div class="card" style="padding:18px;margin-bottom:12px">
     <div class="card-hdr" style="margin:-18px -18px 16px;border-radius:var(--radius) var(--radius) 0 0">
-      Vendor Email Addresses
+      Vendors &amp; Email Addresses
     </div>
     <div id="vendor-email-list" style="display:grid;gap:10px">
       Loading…
+    </div>
+    <div style="display:flex;gap:8px;margin-top:14px">
+      <input id="new-vendor-name" class="modal-inp" type="text" placeholder="New vendor name"
+        onkeydown="if(event.key==='Enter')addVendor()">
+      <button class="btn btn-primary btn-sm" style="white-space:nowrap" onclick="addVendor()">+ Add Vendor</button>
     </div>
     <button class="btn btn-primary btn-sm" style="margin-top:14px" onclick="saveSettings()">
       💾 Save Settings
@@ -1485,8 +1492,46 @@ function populateCatModal(selected='') {
       return order(a) - order(b);
     }
   );
+  // A category not used by any item yet (e.g. just typed in) still needs its own option
+  if (selected && !cats.includes(selected)) cats.push(selected);
   sel.innerHTML = '<option value="">— select —</option>'
-    + cats.map(c => `<option${c===selected?' selected':''}>${esc(c)}</option>`).join('');
+    + cats.map(c => `<option${c===selected?' selected':''}>${esc(c)}</option>`).join('')
+    + '<option value="__new__">+ New category…</option>';
+  sel.dataset.prev = selected || '';
+}
+// Known vendors always offered in the Vendor dropdown, even before any item uses them
+const DEFAULT_VENDORS = ['Russells','Johnson Brothers','Oak Farms','Costco','PFG'];
+function allVendors() {
+  const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}');
+  return [...new Set([
+    ...DEFAULT_VENDORS,
+    ...(saved.customVendors || []),
+    ...catalogData.map(i => i.vendor).filter(Boolean)
+  ])].sort((a,b) => a.localeCompare(b));
+}
+function populateVendorModal(selected='') {
+  const sel = document.getElementById('m-vendor');
+  const vendors = allVendors();
+  if (selected && !vendors.includes(selected)) vendors.push(selected);
+  sel.innerHTML = '<option value="">— none —</option>'
+    + vendors.map(v => `<option${v===selected?' selected':''}>${esc(v)}</option>`).join('')
+    + '<option value="__new__">+ New vendor…</option>';
+  sel.dataset.prev = selected || '';
+}
+// "+ New category…" / "+ New vendor…" — ask for a name, add it to the dropdown and
+// select it. The value is saved with the item; it then appears for every item.
+function onAddNewChange(sel, label) {
+  if (sel.value !== '__new__') { sel.dataset.prev = sel.value; return; }
+  const name = (prompt('New ' + label + ' name:') || '').trim().replace(/\s+/g, ' ');
+  if (!name) { sel.value = sel.dataset.prev || ''; return; }
+  const existing = [...sel.options].find(o =>
+    o.value !== '__new__' && o.value && o.value.toLowerCase() === name.toLowerCase());
+  if (existing) { sel.value = existing.value; sel.dataset.prev = existing.value; return; }
+  const opt = document.createElement('option');
+  opt.textContent = name;
+  sel.insertBefore(opt, sel.querySelector('option[value="__new__"]'));
+  sel.value = name;
+  sel.dataset.prev = name;
 }
 
 function renderDayParInputs(itemId) {
@@ -1513,7 +1558,8 @@ function openAddModal() {
   document.getElementById('modal-save-btn').textContent='Add Item';
   document.getElementById('modal-save-btn').disabled=false;
   document.getElementById('modal-err').style.display='none';
-  ['m-name','m-vendor','m-sku','m-packaging'].forEach(id=>document.getElementById(id).value='');
+  ['m-name','m-sku','m-packaging'].forEach(id=>document.getElementById(id).value='');
+  populateVendorModal('');
   document.getElementById('m-par').value=0;
   document.getElementById('m-price').value=0;
   document.getElementById('m-units-per-pkg').value=1;
@@ -1532,7 +1578,7 @@ function openEditModal(id) {
   document.getElementById('modal-err').style.display='none';
   document.getElementById('m-name').value=item.name;
   populateCatModal(item.category);
-  document.getElementById('m-vendor').value=item.vendor||'';
+  populateVendorModal(item.vendor||'');
   document.getElementById('m-sku').value=item.sku||'';
   document.getElementById('m-par').value=item.par||0;
   document.getElementById('m-price').value=item.price||0;
@@ -1553,7 +1599,8 @@ async function saveItem() {
   const cat =document.getElementById('m-cat').value;
   const vendor=document.getElementById('m-vendor').value.trim();
   if (!name){showModalErr('Name required.');return;}
-  if (!cat) {showModalErr('Category required.');return;}
+  if (!cat || cat==='__new__') {showModalErr('Category required.');return;}
+  if (vendor==='__new__') {showModalErr('Pick a vendor or — none —.');return;}
   const dup=catalogData.find(i=>i.name.toLowerCase()===name.toLowerCase()&&i.id!==editingId);
   if (dup){showModalErr(`"${name}" already exists.`);return;}
   const catOrder={Pastries:1,Bagels:2,Dairy:3,Cookies:4,Brownies:5,Cheese:6,Meats:7};
@@ -1632,22 +1679,7 @@ function loadSettings() {
   document.getElementById('test-mode').checked = saved.testMode  || false;
   document.getElementById('test-email').value  = saved.testEmail || '';
   document.getElementById('settings-cc').value = saved.cc        || 'lara@austingrind.com';
-  const vendors = [...new Set(catalogData.map(i => i.vendor).filter(Boolean))].sort();
-  const vendorEmails = saved.vendorEmails || {};
-  const defaults = {
-    'Russells':'wholesale@russellsbakery.com',
-    'Johnson Brothers':'','Oak Farms':'','Costco':'','PFG':''
-  };
-  let vhtml = '';
-  vendors.forEach(v => {
-    const email = vendorEmails[v] || defaults[v] || '';
-    const slug  = v.replace(/[^a-z0-9]/gi,'_');
-    vhtml += '<div><label class="modal-lbl">'+v+'</label>'
-      +'<input class="modal-inp" type="email" id="vendor-email-'+slug+'"'
-      +' value="'+email+'" placeholder="vendor@example.com"'
-      +' oninput="saveSettings()"></div>';
-  });
-  document.getElementById('vendor-email-list').innerHTML = vhtml;
+  renderVendorList();
 
   renderParDaySelector();
   renderParGrid();
@@ -1828,19 +1860,65 @@ async function saveParGrid() {
   }
 }
 
-function saveSettings() {
-  const vendors = [...new Set(catalogData.map(i => i.vendor).filter(Boolean))].sort();
-  const vendorEmails = {};
+function renderVendorList() {
+  const saved = getSettings();
+  const vendorEmails = saved.vendorEmails || {};
+  const defaults = { 'Russells':'wholesale@russellsbakery.com' };
+  const used = new Set(catalogData.map(i => i.vendor).filter(Boolean));
+  const custom = new Set(saved.customVendors || []);
+  let vhtml = '';
+  allVendors().forEach(v => {
+    const email = vendorEmails[v] || defaults[v] || '';
+    const slug  = v.replace(/[^a-z0-9]/gi,'_');
+    const count = catalogData.filter(i => i.vendor === v).length;
+    // Only vendors added here and not used by any item can be removed
+    const removeBtn = (custom.has(v) && !used.has(v))
+      ? ' <button class="btn btn-sm" style="min-height:0;padding:2px 8px;font-size:.7rem" '
+        + 'onclick="removeVendor(decodeURIComponent(\''+encodeURIComponent(v)+'\'))">✕ Remove</button>'
+      : '';
+    vhtml += '<div><label class="modal-lbl">'+esc(v)
+      +' <span style="font-weight:400;color:var(--muted)">('+count+' item'+(count===1?'':'s')+')</span>'
+      +removeBtn+'</label>'
+      +'<input class="modal-inp" type="email" id="vendor-email-'+slug+'"'
+      +' value="'+esc(email)+'" placeholder="vendor@example.com"'
+      +' oninput="saveSettings()"></div>';
+  });
+  document.getElementById('vendor-email-list').innerHTML = vhtml;
+}
+
+function addVendor() {
+  const inp  = document.getElementById('new-vendor-name');
+  const name = inp.value.trim().replace(/\s+/g, ' ');
+  if (!name) return;
+  const existing = allVendors().find(v => v.toLowerCase() === name.toLowerCase());
+  if (existing) { toast(existing + ' is already a vendor'); inp.value=''; return; }
+  saveSettings({ customVendors: [...(getSettings().customVendors || []), name] });
+  inp.value = '';
+  renderVendorList();
+}
+
+function removeVendor(name) {
+  if (catalogData.some(i => i.vendor === name)) { toast('Vendor is used by catalog items'); return; }
+  saveSettings({ customVendors: (getSettings().customVendors || []).filter(v => v !== name) });
+  renderVendorList();
+}
+
+function saveSettings(extra = {}) {
+  const vendors = allVendors();
+  const vendorEmails = { ...(getSettings().vendorEmails || {}) };
   vendors.forEach(v => {
     const slug = v.replace(/[^a-z0-9]/gi,'_');
     const el   = document.getElementById('vendor-email-'+slug);
-    if (el && el.value.trim()) vendorEmails[v] = el.value.trim();
+    if (!el) return;
+    if (el.value.trim()) vendorEmails[v] = el.value.trim(); else delete vendorEmails[v];
   });
   const settings = {
+    ...getSettings(),
     testMode:    document.getElementById('test-mode').checked,
     testEmail:   document.getElementById('test-email').value.trim(),
     cc:          document.getElementById('settings-cc').value.trim(),
     vendorEmails,
+    ...extra,
   };
   localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
   toast('Settings saved ✓');

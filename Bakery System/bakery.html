@@ -492,6 +492,20 @@ header{background:var(--navy);color:#fff;padding:12px 16px;position:sticky;top:0
 
   <div class="card" style="padding:18px;margin-top:12px">
     <div class="card-hdr" style="margin:-18px -18px 16px;border-radius:var(--radius) var(--radius) 0 0">
+      Category Order
+    </div>
+    <div style="font-size:.78rem;color:var(--muted);margin-bottom:14px">
+      Order categories appear in on Daily Entry, Catalog and the Category dropdown.
+      Use ↑ / ↓ then Save. Applies on every device.
+    </div>
+    <div id="cat-order-list" style="display:grid;gap:6px">Loading…</div>
+    <button class="btn btn-primary btn-sm" style="margin-top:14px" id="cat-order-save" onclick="saveCategoryOrder()">
+      💾 Save Category Order
+    </button>
+  </div>
+
+  <div class="card" style="padding:18px;margin-top:12px">
+    <div class="card-hdr" style="margin:-18px -18px 16px;border-radius:var(--radius) var(--radius) 0 0">
       Order Schedule
     </div>
     <div style="font-size:.78rem;color:var(--muted);margin-bottom:14px">
@@ -706,6 +720,7 @@ function showTab(tab) {
   document.querySelectorAll('#tab-bar button')[idx].classList.add('active');
   // Only show the bottom save bar on Daily Entry tab
   document.getElementById('save-bar').style.display = tab === 'daily' ? '' : 'none';
+  if (tab==='daily' && dailyNeedsReload) { dailyNeedsReload = false; loadCatalogAndDaily(); }
   if (tab==='order')    renderOrder();
   if (tab==='catalog')  loadCatalog();
   if (tab==='settings') loadSettings();
@@ -1487,10 +1502,7 @@ let editingId=null;
 function populateCatModal(selected='') {
   const sel = document.getElementById('m-cat');
   const cats = [...new Set(catalogData.map(i => i.category).filter(Boolean))].sort(
-    (a,b) => {
-      const order = (c) => ({Pastries:1,Bagels:2,Dairy:3,Cookies:4,Brownies:5,Cheese:6,Meats:7}[c] ?? 99);
-      return order(a) - order(b);
-    }
+    (a,b) => (catRank(a) - catRank(b)) || a.localeCompare(b)
   );
   // A category not used by any item yet (e.g. just typed in) still needs its own option
   if (selected && !cats.includes(selected)) cats.push(selected);
@@ -1603,11 +1615,15 @@ async function saveItem() {
   if (vendor==='__new__') {showModalErr('Pick a vendor or — none —.');return;}
   const dup=catalogData.find(i=>i.name.toLowerCase()===name.toLowerCase()&&i.id!==editingId);
   if (dup){showModalErr(`"${name}" already exists.`);return;}
-  const catOrder={Pastries:1,Bagels:2,Dairy:3,Cookies:4,Brownies:5,Cheese:6,Meats:7};
   const catItems=catalogData.filter(i=>i.category===cat);
   const itemOrder=editingId?(catalogData.find(i=>i.id===editingId)?.item_order||0)
     :(catItems.length?Math.max(...catItems.map(i=>i.item_order||0))+1:1);
-  const payload={name,category:cat,sort_order:catOrder[cat]||99,item_order:itemOrder,vendor,
+  // Keep the category's current position (set in Settings → Category Order);
+  // a brand-new category goes after all existing ones.
+  const sortOrder = catalogData.some(i=>i.category===cat && i.sort_order!=null)
+    ? catRank(cat)
+    : (DEFAULT_CAT_ORDER[cat] ?? Math.max(7, ...catalogData.map(i=>i.sort_order||0)) + 1);
+  const payload={name,category:cat,sort_order:sortOrder,item_order:itemOrder,vendor,
     sku:document.getElementById('m-sku').value.trim(),
     par:parseFloat(document.getElementById('m-par').value)||0,
     price:parseFloat(document.getElementById('m-price').value)||0,
@@ -1680,6 +1696,7 @@ function loadSettings() {
   document.getElementById('test-email').value  = saved.testEmail || '';
   document.getElementById('settings-cc').value = saved.cc        || 'lara@austingrind.com';
   renderVendorList();
+  loadCategoryOrder();
 
   renderParDaySelector();
   renderParGrid();
@@ -1858,6 +1875,77 @@ async function saveParGrid() {
     toast('⚠ Could not save PAR: ' + e.message);
     console.error(e);
   }
+}
+
+// ── Category order ────────────────────────────────────────────────────────
+// Category position lives in bakery_catalog.sort_order (same value on every
+// item of a category). Daily Entry / Catalog load ordered by sort_order, item_order.
+const DEFAULT_CAT_ORDER = {Pastries:1,Bagels:2,Dairy:3,Cookies:4,Brownies:5,Cheese:6,Meats:7};
+function catRank(cat) {
+  const s = catalogData.filter(i => i.category === cat && i.sort_order != null).map(i => i.sort_order);
+  return s.length ? Math.min(...s) : (DEFAULT_CAT_ORDER[cat] ?? 99);
+}
+let catOrderList = [];
+let dailyNeedsReload = false;
+async function loadCategoryOrder() {
+  let rows = catalogData;
+  if (SUPABASE_URL !== 'YOUR_SUPABASE_URL') {
+    try {
+      // All items, active or not, so every category is listed
+      const res = await fetch(`${SUPABASE_URL}/rest/v1/bakery_catalog?select=category,sort_order&limit=1000`,
+        {headers: supaHeaders()});
+      if (res.ok) rows = await res.json();
+    } catch(e) { console.error(e); }
+  }
+  const rank = {};
+  rows.forEach(r => {
+    if (!r.category) return;
+    const v = r.sort_order ?? DEFAULT_CAT_ORDER[r.category] ?? 99;
+    rank[r.category] = Math.min(rank[r.category] ?? Infinity, v);
+  });
+  catOrderList = Object.keys(rank).sort((a,b) => (rank[a]-rank[b]) || a.localeCompare(b));
+  renderCategoryOrder();
+}
+function renderCategoryOrder() {
+  const el = document.getElementById('cat-order-list');
+  if (!catOrderList.length) { el.innerHTML = '<div style="color:var(--muted);font-size:.8rem">No categories yet.</div>'; return; }
+  const n = catOrderList.length;
+  const arrow = (i, d, label, off) =>
+    `<button class="btn btn-sm" style="min-height:0;padding:4px 10px" ${off?'disabled':''}
+       onclick="moveCategory(${i},${d})" aria-label="${label}">${d<0?'↑':'↓'}</button>`;
+  el.innerHTML = catOrderList.map((c,i) =>
+    `<div style="display:flex;align-items:center;gap:8px;padding:6px 10px;border:1px solid #e2e8f0;border-radius:6px">
+       <span style="width:22px;color:var(--muted);font-size:.78rem">${i+1}.</span>
+       <span style="flex:1;font-weight:600">${esc(c)}</span>
+       ${arrow(i,-1,'Move '+esc(c)+' up',i===0)}${arrow(i,1,'Move '+esc(c)+' down',i===n-1)}
+     </div>`).join('');
+}
+function moveCategory(i, d) {
+  const j = i + d;
+  if (j < 0 || j >= catOrderList.length) return;
+  [catOrderList[i], catOrderList[j]] = [catOrderList[j], catOrderList[i]];
+  renderCategoryOrder();
+}
+async function saveCategoryOrder() {
+  const btn = document.getElementById('cat-order-save');
+  btn.disabled = true;
+  try {
+    for (const [idx, cat] of catOrderList.entries()) {
+      const pos = idx + 1;
+      if (SUPABASE_URL !== 'YOUR_SUPABASE_URL') {
+        const res = await fetch(`${SUPABASE_URL}/rest/v1/bakery_catalog?category=eq.${encodeURIComponent(cat)}`,
+          {method:'PATCH', headers:{...supaHeaders(),'Prefer':'return=minimal'},
+           body: JSON.stringify({sort_order: pos})});
+        if (!res.ok) throw new Error(await res.text());
+      }
+      catalogData.forEach(i => { if (i.category === cat) i.sort_order = pos; });
+    }
+    catalogData.sort((a,b) => ((a.sort_order??99)-(b.sort_order??99)) || ((a.item_order||0)-(b.item_order||0)));
+    dailyNeedsReload = true;
+    toast('Category order saved ✓');
+  } catch(e) {
+    toast('⚠ Save failed — category order not fully updated'); console.error(e);
+  } finally { btn.disabled = false; }
 }
 
 function renderVendorList() {

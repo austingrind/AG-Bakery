@@ -254,6 +254,12 @@ function runTests() {
   /btn\.onclick\s*=\s*async\s*\(\)\s*=>\s*\{\s*const copied = await copyRichToClipboard/.test(script)
     ? ok('Email','Clipboard copy runs inside modal button tap (required by Safari)')
     : fail('Email','Clipboard copy not in button tap handler — Safari/iPad will reject it');
+  // REGRESSION (Dec 2026): Russell's email built rows only from RUSSELLS_FORM, so
+  // catalog items not on the form (BREAD - CRANBERRY SLC/WRP) were ordered on the
+  // Order tab but silently left out of the email.
+  /rowSource\.push\(\s*\.\.\.allItems\.filter\(\s*i\s*=>\s*!formNames\.has/.test(script)
+    ? ok('Email Regression',"Russell's email appends catalog items not on RUSSELLS_FORM")
+    : fail('Email Regression',"REGRESSION: Russell's email drops catalog items not on RUSSELLS_FORM — new items ordered on the Order tab will be missing from the email");
 
   render();
 }

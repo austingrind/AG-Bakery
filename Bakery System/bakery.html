@@ -2107,14 +2107,19 @@ async function emailVendor(vendor) {
   }
 
   // Determine row source: Russell's uses master form; others use catalog directly
-  const rowSource = isRussells
-    ? RUSSELLS_FORM.map(f => {
-        const cat = catalogByName[normalizeItemName(f.name)];
-        return cat
-          ? {...cat, _formPrice: f.price}          // catalog match — use order logic
-          : {id:null, name:f.name, price:f.price, _formOnly:true}; // form-only row
-      })
-    : allItems;
+  let rowSource = allItems;
+  if (isRussells) {
+    const formNames = new Set(RUSSELLS_FORM.map(f => normalizeItemName(f.name)));
+    rowSource = RUSSELLS_FORM.map(f => {
+      const cat = catalogByName[normalizeItemName(f.name)];
+      return cat
+        ? {...cat, _formPrice: f.price}          // catalog match — use order logic
+        : {id:null, name:f.name, price:f.price, _formOnly:true}; // form-only row
+    });
+    // Catalog items not on Russell's form (e.g. newly added items) go after the
+    // form rows so they are never silently dropped from the email.
+    rowSource.push(...allItems.filter(i => !formNames.has(normalizeItemName(i.name))));
+  }
 
   let total = 0;
   let rows = '';

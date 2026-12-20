@@ -31,6 +31,16 @@ jobs:
           echo "window.SUPABASE_KEY=\"${{ secrets.SUPABASE_KEY }}\";" >> config.js
           rm -f .gitignore
 
+      # Open devices compare their build with version.json and offer to update
+      - name: Stamp app version
+        run: |
+          BUILD="${{ github.run_number }}"
+          VERSION="$(TZ=America/Chicago date +%Y-%m-%d) (build $BUILD)"
+          sed -i "s/__APP_BUILD__/$BUILD/; s/__APP_VERSION__/$VERSION/" "Bakery System/bakery.html"
+          grep -q "parseInt('$BUILD', 10)" "Bakery System/bakery.html"
+          grep -qF "$VERSION" "Bakery System/bakery.html"
+          printf '{"build":%s,"version":"%s"}\n' "$BUILD" "$VERSION" > "Bakery System/version.json"
+
       - name: Deploy to GitHub Pages
         uses: peaceiris/actions-gh-pages@v4
         with:

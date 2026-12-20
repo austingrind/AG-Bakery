@@ -261,6 +261,14 @@ function runTests() {
     ? ok('Email Regression',"Russell's email appends catalog items not on RUSSELLS_FORM")
     : fail('Email Regression',"REGRESSION: Russell's email drops catalog items not on RUSSELLS_FORM — new items ordered on the Order tab will be missing from the email");
 
+  // ── 11. Version check ─────────────────────────────────────────────────────
+  /const APP_BUILD\s*=\s*parseInt\('(__APP_BUILD__|\d+)'/.test(script) && script.includes("fetch('version.json?t='")
+    ? ok('Version','Version stamp and update check present')
+    : fail('Version','MISSING: version stamp or version.json check — open devices will keep running old versions');
+  script.includes('if (dailyDirty && !confirm(')
+    ? ok('Version','Update warns before discarding unsaved counts')
+    : fail('Version','Update does not warn about unsaved counts');
+
   render();
 }
 

@@ -41,7 +41,12 @@ body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif;
   border:none;border-radius:10px;font-size:1rem;font-weight:700;cursor:pointer}
 .pin-btn:active{opacity:.85}
 .pin-hint{text-align:center;margin-top:12px;font-size:.78rem;color:var(--muted)}
-header{background:var(--navy);color:#fff;padding:12px 16px;position:sticky;top:0;z-index:100;
+#update-bar{display:none;position:fixed;top:0;left:0;right:0;z-index:1100;background:#f39c12;color:#1a1a18;
+  padding:8px 16px;align-items:center;justify-content:center;gap:12px;flex-wrap:wrap;
+  font-size:.9rem;font-weight:700;box-shadow:var(--shadow)}
+#update-bar.show{display:flex}
+body{padding-top:var(--upd-h,0px)}
+header{background:var(--navy);color:#fff;padding:12px 16px;position:sticky;top:var(--upd-h,0px);z-index:100;
   display:flex;align-items:center;justify-content:space-between;box-shadow:var(--shadow)}
 .hdr-title{font-size:1rem;font-weight:700}
 .hdr-sub{font-size:.72rem;opacity:.7;margin-top:1px}
@@ -206,7 +211,7 @@ header{background:var(--navy);color:#fff;padding:12px 16px;position:sticky;top:0
   padding:3px 10px;font-size:.72rem;font-weight:700;color:#fff;white-space:nowrap}
 @media print {
   header,.tabs,.save-bar,.top-bar,.filter-bar,
-  #login-screen,#modal-overlay,#toast,
+  #login-screen,#modal-overlay,#toast,#update-bar,
   #panel-daily,#panel-history,#panel-catalog{display:none!important}
   #panel-order{display:block!important;padding:0}
   body{background:#fff}
@@ -252,6 +257,11 @@ header{background:var(--navy);color:#fff;padding:12px 16px;position:sticky;top:0
 </head>
 <body>
 
+<div id="update-bar" role="status">
+  <span>🔄 New version available</span>
+  <button class="btn btn-primary btn-sm" onclick="applyUpdate()">Update now</button>
+</div>
+
 <div id="login-screen">
   <div class="login-card">
     <div class="login-hdr"><h2>Austin Grind</h2><p>Bakery &amp; Dairy Tracker</p></div>
@@ -263,6 +273,7 @@ header{background:var(--navy);color:#fff;padding:12px 16px;position:sticky;top:0
       <div class="pin-err" id="pin-err"></div>
       <button class="pin-btn" id="pin-btn" onclick="submitPin()">Sign In</button>
       <div class="pin-hint">Staff and manager PINs both work</div>
+      <div class="pin-hint app-version" style="margin-top:4px"></div>
     </div>
   </div>
 </div>
@@ -284,6 +295,7 @@ header{background:var(--navy);color:#fff;padding:12px 16px;position:sticky;top:0
   <div>
     <div class="hdr-title">Austin Grind — Bakery</div>
     <div class="hdr-sub" id="hdr-date">Loading…</div>
+    <div class="hdr-sub app-version"></div>
   </div>
   <div class="hdr-right">
     <span class="sync-badge" id="sync-badge">—</span>
@@ -621,7 +633,13 @@ const MANAGER_TABS = new Set(['history','catalog','settings','square']);
 const IS_IOS = /iPad|iPhone|iPod/.test(navigator.userAgent)
   || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
 
+// Stamped by .github/workflows/deploy.yml on every publish. Unstamped (local
+// copy) → APP_BUILD is 0 and the version check is off.
+const APP_BUILD   = parseInt('__APP_BUILD__', 10) || 0;
+const APP_VERSION = APP_BUILD ? '__APP_VERSION__' : 'local copy';
+
 let userRole = null, catalogData = [];
+let dailyDirty = false;          // counts typed on Daily Entry but not saved yet
 let dailyData = {}, priorData = {}, priorOrderData = {}, historyData = {};
 let orderItems = [], histData = [];
 let squareOpeningData = {}; // catalog_item_id -> Square on-hand quantity for today
@@ -692,7 +710,50 @@ function toast(msg, dur=2600) {
   t.textContent = msg; t.classList.add('show');
   setTimeout(() => t.classList.remove('show'), dur);
 }
+// ── Version check ────────────────────────────────────────────────────────
+// A page left open keeps running the code it loaded with. Compare our build
+// with version.json and offer an update; never reload on our own, because that
+// would wipe counts that are not saved yet.
+const VERSION_CHECK_MS = 5 * 60 * 1000;
+let latestBuild = 0, lastVersionCheck = 0;
+async function checkForUpdate() {
+  if (!APP_BUILD || Date.now() - lastVersionCheck < 15000) return;
+  lastVersionCheck = Date.now();
+  try {
+    const res = await fetch('version.json?t=' + Date.now(), {cache:'no-store'});
+    if (!res.ok) return;
+    const build = parseInt((await res.json()).build, 10) || 0;
+    if (build > APP_BUILD) { latestBuild = build; showUpdateBar(); }
+  } catch(e) { /* offline — try again on the next check */ }
+}
+function showUpdateBar() {
+  const bar = document.getElementById('update-bar');
+  bar.classList.add('show');
+  document.documentElement.style.setProperty('--upd-h', bar.offsetHeight + 'px');
+}
+function applyUpdate() {
+  // saveDaily() deletes the day's rows before re-inserting them — never interrupt it
+  if (document.getElementById('sync-badge').classList.contains('saving')) {
+    toast('Still saving — try again in a moment'); return;
+  }
+  if (dailyDirty && !confirm('You have counts that are not saved yet. Updating now will lose them.\n\nTap Cancel, save, then update.')) return;
+  const formOpen = document.getElementById('modal-overlay').style.display === 'block'
+    || document.getElementById('panel-settings').classList.contains('active');
+  if (!dailyDirty && formOpen && !confirm('Any changes on this screen that are not saved will be lost. Update now?')) return;
+  // A new address makes the browser fetch the page instead of using its cached copy
+  location.replace(location.pathname + '?v=' + latestBuild + '-' + Date.now());
+}
+function startVersionCheck() {
+  document.querySelectorAll('.app-version').forEach(el => el.textContent = 'Version ' + APP_VERSION);
+  checkForUpdate();
+  setInterval(() => { if (!document.hidden) checkForUpdate(); }, VERSION_CHECK_MS);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) checkForUpdate(); });
+  window.addEventListener('pageshow', checkForUpdate);
+  window.addEventListener('online', checkForUpdate);
+  window.addEventListener('resize', () => { if (latestBuild) showUpdateBar(); });
+}
 window.onload = () => {
+  startVersionCheck();
   if (checkSession()) {
     document.getElementById('login-screen').style.display = 'none';
     applyRoleUI(); initApp();
@@ -734,6 +795,7 @@ function updateHeaderDate(d) {
 }
 async function onDateChange() {
   dailyData = {};
+  dailyDirty = false;
   priorData = {};
   priorOrderData = {};
   historyData = {};
@@ -816,6 +878,7 @@ async function loadCatalogAndDaily() {
       }
     }
     dailyData = {};
+    dailyDirty = false;
     const loadDow = new Date(date+'T12:00:00').getDay();
     const loadIsOrderDay = !orderScheduleLoaded || orderDays.has(loadDow);
     for (const r of todayRecords) {
@@ -1086,6 +1149,7 @@ function onEntryInput(input) {
   const itemId = parseInt(input.getAttribute('data-item'));
   const field  = input.getAttribute('data-field');
   const num    = val==='' ? null : (parseFloat(val)||0);
+  dailyDirty = true;
   if (!dailyData[itemId]) dailyData[itemId]={amt_received:null,sample_count:0,throwaway:0,noon_inventory:null,closing_inventory:null,order_qty:null};
   if (field === 'samp_toss') {
     // Combined sample+throwaway — store entirely in sample_count, zero throwaway
@@ -1104,6 +1168,7 @@ function onOrderInput(input) {
   const itemId  = parseInt(input.getAttribute('data-item'));
   const autoVal = parseFloat(input.getAttribute('data-auto'))||0;
   const num     = val==='' ? null : (parseFloat(val)||0);
+  dailyDirty = true;
   if (!dailyData[itemId]) dailyData[itemId]={amt_received:null,sample_count:0,throwaway:0,noon_inventory:null,closing_inventory:null,order_qty:null};
   dailyData[itemId].order_qty = num;
   const isOv = num!==null && num!==autoVal;

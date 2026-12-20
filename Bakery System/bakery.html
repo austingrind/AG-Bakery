@@ -635,8 +635,8 @@ const IS_IOS = /iPad|iPhone|iPod/.test(navigator.userAgent)
 
 // Stamped by .github/workflows/deploy.yml on every publish. Unstamped (local
 // copy) → APP_BUILD is 0 and the version check is off.
-const APP_BUILD   = parseInt('34', 10) || 0;
-const APP_VERSION = APP_BUILD ? '2026-12-20 (build 34)' : 'local copy';
+const APP_BUILD   = parseInt('35', 10) || 0;
+const APP_VERSION = APP_BUILD ? '2026-12-20 (build 35)' : 'local copy';
 
 let userRole = null, catalogData = [];
 let dailyDirty = false;          // counts typed on Daily Entry but not saved yet
@@ -761,13 +761,18 @@ window.onload = () => {
     document.getElementById('pin-input').focus();
   }
 };
+// YYYY-MM-DD in the device's own time zone. toISOString() gives the UTC date,
+// which is already tomorrow after 6 PM Central (7 PM in daylight time).
+function localDateStr(d) {
+  return d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0');
+}
 function initApp() {
-  const today = new Date().toISOString().split('T')[0];
+  const today = localDateStr(new Date());
   document.getElementById('entry-date').value = today;
   const ss = localStorage.getItem('bk_staff');
   if (ss) document.getElementById('entry-staff').value = ss;
   const tm = new Date(); tm.setMonth(tm.getMonth()-3);
-  document.getElementById('hist-from').value = tm.toISOString().split('T')[0];
+  document.getElementById('hist-from').value = localDateStr(tm);
   document.getElementById('hist-to').value   = today;
   updateHeaderDate(today);
   loadCatalogAndDaily();

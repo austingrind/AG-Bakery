@@ -269,6 +269,12 @@ function runTests() {
     ? ok('Version','Update warns before discarding unsaved counts')
     : fail('Version','Update does not warn about unsaved counts');
 
+  // REGRESSION (Dec 2026): initApp used toISOString() (UTC) for today's date, so
+  // opening the app after 6 PM Central defaulted Daily Entry to tomorrow.
+  /function initApp\(\)\s*\{\s*const today = localDateStr\(new Date\(\)\)/.test(script) && !/new Date\(\)\.toISOString\(\)/.test(script)
+    ? ok('Date Regression','Daily Entry defaults to the local date, not UTC')
+    : fail('Date Regression','REGRESSION: today\'s date comes from UTC — after 6 PM Central the app opens on tomorrow\'s date');
+
   render();
 }
 
